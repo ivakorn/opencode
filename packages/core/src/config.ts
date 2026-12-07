@@ -615,8 +615,48 @@ export const node = configured()
 
 function applyPatch(text: string, patch: Patch) {
   const withShell = patch.shell !== undefined ? editConfigJson(text, ["shell"], patch.shell ?? undefined) : text
-  if (patch.agents?.title?.model === undefined) return withShell
-  return applyTitleModelPatch(withShell, patch.agents.title.model)
+  const withTitle =
+    patch.agents?.title?.model === undefined ? withShell : applyTitleModelPatch(withShell, patch.agents.title.model)
+  return applyProviderPatch(withTitle, patch.providers)
+}
+
+function applyProviderPatch(text: string, providers: Patch["providers"]) {
+  if (!providers) return text
+  return Object.entries(providers).reduce((current, [providerID, provider]) => {
+    const path = ["providers", providerID]
+    if (provider === null) return pruneEmptyParents(editConfigJson(current, path, undefined), path)
+    let next = current
+    for (const key of ["name", "package"] as const) {
+      const value = provider[key]
+      if (value === undefined) continue
+      next = editConfigJson(next, [...path, key], value ?? undefined)
+      if (value === null) next = pruneEmptyParents(next, [...path, key])
+    }
+    for (const key of ["baseURL", "apiKey"] as const) {
+      const value = provider.settings?.[key]
+      if (value === undefined) continue
+      next = editConfigJson(next, [...path, "settings", key], value ?? undefined)
+      if (value === null) next = pruneEmptyParents(next, [...path, "settings", key])
+    }
+    for (const [modelID, value] of Object.entries(provider.models ?? {})) {
+      next = editConfigJson(next, [...path, "models", modelID], value ?? undefined)
+      if (value === null) next = pruneEmptyParents(next, [...path, "models", modelID])
+    }
+    return next
+  }, text)
+}
+
+/** Removes containers the last edit emptied, so a cleared provider does not leave `{}` behind. */
+function pruneEmptyParents(text: string, path: readonly string[]) {
+  let current = text
+  for (let depth = path.length - 1; depth > 0; depth--) {
+    const candidate = path.slice(0, depth)
+    const parsed: unknown = parse(current, [], { allowTrailingComma: true })
+    const child = candidate.reduce<unknown>((value, key) => (isRecord(value) ? value[key] : undefined), parsed)
+    if (!isRecord(child) || Object.keys(child).length > 0) return current
+    current = editConfigJson(current, [...candidate], undefined)
+  }
+  return current
 }
 
 function applyTitleModelPatch(text: string, model: string | null) {

@@ -3205,6 +3205,7 @@ export interface ConfigApi<E = never> {
 export type ExperimentalConfigUpdateInput = {
   readonly shell?: string | null | undefined
   readonly agents?: { readonly title?: { readonly model?: string | null | undefined } | undefined } | undefined
+  readonly providers?: { readonly [x: string]: Config.ProviderPatch | null } | undefined
 }
 export type ExperimentalConfigUpdateOutput = void
 export type ExperimentalConfigUpdateOperation<E = never> = (

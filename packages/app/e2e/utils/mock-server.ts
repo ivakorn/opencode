@@ -52,6 +52,8 @@ export interface MockServerConfig {
   hostname?: string
   provider: Resolvable<MockProviderCatalog>
   integrations?: Resolvable<unknown[]>
+  // Credentials `GET /api/credential` reports. Create and remove change the list the same server returns.
+  credentials?: Resolvable<unknown[]>
   // Runs on POST /api/credential/:id/activate; the fixture swaps its integrations and catalog to the new account.
   onCredentialActivate?: (credentialID: string) => void
   // Runs on PATCH /api/credential/:id with the request body; the fixture applies the new label.
@@ -523,6 +525,7 @@ function createMockServerHandler(config: MockServerConfig, emit: (events: MockSe
           emit,
           mcp: new Map<string, MockMcpStatus>(),
           attempts: new Map<string, number>(),
+          credentials: [...resolve(config.credentials ?? [])],
         }),
       ),
       Layer.provide(HttpServer.layerServices),
@@ -622,6 +625,7 @@ function mockHandlers(
     // MCP status overrides by `<directory>\n<server>`, and OAuth attempt creation times by attempt ID.
     mcp: Map<string, MockMcpStatus>
     attempts: Map<string, number>
+    credentials: unknown[]
   },
 ) {
   const noContent = Effect.succeed(HttpApiSchema.NoContent.make())
@@ -924,7 +928,29 @@ function mockHandlers(
           Effect.sync(() => config.onCredentialUpdate?.(ctx.params.credentialID, ctx.payload)).pipe(
             Effect.andThen(noContent),
           ),
-        credentialRemove: () => noContent,
+        credentialList: () => Effect.succeed({ data: state.credentials }),
+        credentialCreate: (ctx) =>
+          Effect.sync(() => {
+            const body = Option.getOrElse(decodeJsonObject(ctx.payload), (): Schema.JsonObject => ({}))
+            const entry = {
+              id: `cred_${state.credentials.length + 1}`,
+              integrationID: body.integrationID,
+              label: body.label ?? "default",
+              active: true,
+              value: body.value,
+            }
+            state.credentials.push(entry)
+
+            return { data: entry }
+          }),
+        credentialRemove: (ctx) =>
+          Effect.sync(() => {
+            const index = state.credentials.findIndex(
+              (item) => Predicate.isObject(item) && item.id === ctx.params.credentialID,
+            )
+
+            if (index !== -1) state.credentials.splice(index, 1)
+          }).pipe(Effect.andThen(noContent)),
         command: (ctx) =>
           Effect.sync(() => {
             const directory = requestDirectory(config, ctx.request)
@@ -1628,6 +1654,7 @@ function currentProviders(catalog: MockProviderCatalog) {
       canonical: provider.canonical,
       integrationID: provider.integrationID,
       package: provider.id,
+      settings: provider.settings,
       activation: connected.has(provider.id) ? "enabled" : "auto",
     }))
 }
@@ -1766,6 +1793,7 @@ const decodeProvider = Schema.decodeUnknownOption(
     name: Schema.String,
     canonical: lenient(Schema.String),
     integrationID: lenient(Schema.String),
+    settings: lenient(Schema.Record(Schema.String, Schema.Unknown)),
   }),
 )
 

@@ -1858,6 +1858,65 @@ describe("Config", () => {
     ),
   )
 
+  it.live("patches providers without disturbing unrelated config", () =>
+    Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
+      Effect.flatMap((tmp) => {
+        const global = path.join(tmp.path, "global")
+        const file = path.join(global, "opencode.json")
+        return Effect.gen(function* () {
+          yield* Effect.promise(() => fs.mkdir(global, { recursive: true }))
+          yield* Effect.promise(() =>
+            fs.writeFile(
+              file,
+              JSON.stringify({
+                shell: "/bin/zsh",
+                providers: {
+                  keep: { name: "Keep", models: { chat: {} } },
+                  edit: { models: { old: {} } },
+                  drop: { name: "Drop" },
+                },
+              }),
+            ),
+          )
+
+          return yield* Effect.gen(function* () {
+            const config = yield* Config.Service
+            yield* config.update!({
+              providers: {
+                edit: {
+                  name: "Edited",
+                  settings: { baseURL: "https://api.example.com/v1", apiKey: null },
+                  models: { added: {}, old: null },
+                },
+                drop: null,
+                created: {
+                  name: "Created",
+                  package: "@opencode/ai/providers/openai-compatible",
+                  settings: { baseURL: "https://example.com/v1" },
+                  models: { chat: {} },
+                },
+              },
+            })
+
+            expect(JSON.parse(yield* Effect.promise(() => fs.readFile(file, "utf8")))).toEqual({
+              shell: "/bin/zsh",
+              providers: {
+                keep: { name: "Keep", models: { chat: {} } },
+                edit: { name: "Edited", settings: { baseURL: "https://api.example.com/v1" }, models: { added: {} } },
+                created: {
+                  name: "Created",
+                  package: "@opencode/ai/providers/openai-compatible",
+                  settings: { baseURL: "https://example.com/v1" },
+                  models: { chat: {} },
+                },
+              },
+            })
+          }).pipe(Effect.provide(testLayer(tmp.path, global)))
+        })
+      }),
+    ),
+  )
+
   it.live("migrates v1 configuration when a v1-only key is present", () =>
     Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
       Effect.flatMap((tmp) =>

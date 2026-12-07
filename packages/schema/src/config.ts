@@ -120,6 +120,18 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   experimental: ConfigExperimental.Info.pipe(optional),
 }) {}
 
+/** One provider's change: `null` removes the provider, and each `null` field removes that field. */
+export const ProviderPatch = Schema.Struct({
+  name: Schema.NullOr(Schema.String).pipe(optional),
+  package: Schema.NullOr(Schema.String).pipe(optional),
+  settings: Schema.Struct({
+    baseURL: Schema.NullOr(Schema.String).pipe(optional),
+    apiKey: Schema.NullOr(Schema.String).pipe(optional),
+  }).pipe(optional),
+  models: Schema.Record(Schema.String, Schema.NullOr(Schema.Struct({}))).pipe(optional),
+}).annotate({ identifier: "Config.ProviderPatch" })
+export interface ProviderPatch extends Schema.Schema.Type<typeof ProviderPatch> {}
+
 export const Patch = Schema.Struct({
   shell: Schema.NullOr(Schema.String).pipe(optional),
   agents: Schema.Struct({
@@ -127,6 +139,7 @@ export const Patch = Schema.Struct({
       model: Schema.NullOr(ConfigModel.Short).pipe(optional),
     }).pipe(optional),
   }).pipe(optional),
+  providers: Schema.Record(Schema.String, Schema.NullOr(ProviderPatch)).pipe(optional),
 }).annotate({ identifier: "Config.Patch" })
 export interface Patch extends Schema.Schema.Type<typeof Patch> {}
 

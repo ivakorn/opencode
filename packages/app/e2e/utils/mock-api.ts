@@ -175,6 +175,13 @@ const Group = HttpApiGroup.make("mock")
       success: NoContent,
     }),
   )
+  .add(HttpApiEndpoint.get("credentialList", "/api/credential", { success: Json }))
+  .add(
+    HttpApiEndpoint.post("credentialCreate", "/api/credential", {
+      payload: JsonPayload,
+      success: Json,
+    }),
+  )
   .add(
     HttpApiEndpoint.post("credentialActivate", "/api/credential/:credentialID/activate", {
       params: { credentialID: Schema.String },
@@ -240,6 +247,24 @@ const Group = HttpApiGroup.make("mock")
           Schema.Struct({
             title: Schema.optional(Schema.Struct({ model: Schema.optional(Schema.NullOr(Schema.String)) })),
           }),
+        ),
+        providers: Schema.optional(
+          Schema.Record(
+            Schema.String,
+            Schema.NullOr(
+              Schema.Struct({
+                name: Schema.optional(Schema.NullOr(Schema.String)),
+                package: Schema.optional(Schema.NullOr(Schema.String)),
+                settings: Schema.optional(
+                  Schema.Struct({
+                    baseURL: Schema.optional(Schema.NullOr(Schema.String)),
+                    apiKey: Schema.optional(Schema.NullOr(Schema.String)),
+                  }),
+                ),
+                models: Schema.optional(Schema.Record(Schema.String, Schema.NullOr(Schema.Struct({})))),
+              }),
+            ),
+          ),
         ),
       }),
       success: HttpApiSchema.NoContent,

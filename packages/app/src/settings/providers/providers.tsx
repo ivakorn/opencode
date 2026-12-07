@@ -8,6 +8,7 @@ import { Menu } from "@opencode/ui/menu"
 import { showToast } from "@/shell/notifications/toast"
 import { popularProviders, useProviders } from "@/providers/catalog/providers"
 import { useIntegrations } from "@/providers/catalog/integrations"
+import { Predicate } from "effect"
 import { createEffect, createMemo, createSignal, on, untrack, type Component, For, type JSX, Show } from "solid-js"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useServerSDK } from "@/runtime/server/client"
@@ -19,6 +20,7 @@ import { SettingsList } from "@/settings/list"
 import { activeProviderAccount, providerAccounts, type ProviderAccount } from "./accounts"
 import { AccountNameInput } from "./account-name"
 import { useProviderAccountActions } from "./account-actions"
+import { DialogCreateProvider, DialogEditProvider, DialogRemoveProvider, DialogRenameProvider } from "./edit-dialog"
 import {
   availableProviders,
   connectedProviders,
@@ -287,6 +289,63 @@ export const SettingsProviders: Component<{
 
   const canManageAccounts = (item: ProviderItem) => providerAccounts(integration(item)).length > 0
 
+  const providerBaseURL = (item: ProviderItem) => {
+    const value = item.options.baseURL
+
+    return Predicate.isString(value) ? value : ""
+  }
+
+  // A provider without an integration is defined by config, so removing it deletes the config entry and any keys
+  // stored for it. A provider with an integration is disconnected instead, and an environment-only one cannot be
+  // removed here. The integration list decides this, so the menu waits for it rather than guessing.
+  const configManaged = (item: ProviderItem) => integrations.ready() && integration(item) === undefined
+  const canRemoveProvider = (item: ProviderItem) =>
+    configManaged(item) || (integrations.ready() && canDisconnect(item))
+
+  const renameProvider = (item: ProviderItem) =>
+    void dialog.push(() => (
+      <DialogRenameProvider providerID={item.id} providerName={item.name} directory={props.directory} />
+    ))
+
+  const editProvider = (item: ProviderItem) =>
+    void dialog.push(() => (
+      <DialogEditProvider
+        providerID={item.id}
+        providerName={item.name}
+        integrationID={item.integrationID ?? item.id}
+        baseURL={providerBaseURL(item)}
+        directory={props.directory}
+      />
+    ))
+
+  // A config-only provider is removed from the file; one backed by an integration is disconnected instead. The
+  // confirm dialog differs only in wording, so the row leaves through the same list it uses for disconnects.
+  const deleteProvider = (item: ProviderItem) => {
+    if (configManaged(item)) {
+      void dialog.push(() => (
+        <DialogRemoveProvider providerID={item.id} providerName={item.name} directory={props.directory} />
+      ))
+
+      return
+    }
+
+    disconnect(item, item.name)
+  }
+
+  const addProvider = () =>
+    void dialog.push(() => (
+      <DialogCreateProvider
+        taken={
+          new Set([
+            ...providers.all().keys(),
+            ...integrations.list().map((item) => item.id),
+            ...providers.popular().map((item) => item.id),
+          ])
+        }
+        directory={props.directory}
+      />
+    ))
+
   const note = (id: string) => PROVIDER_NOTES.find((item) => item.match(id))?.key
 
   const disconnect = (item: ProviderItem, name: string) => {
@@ -472,6 +531,40 @@ export const SettingsProviders: Component<{
     )
   }
 
+  // The provider-level menu, separate from the account menu: it renames the provider, edits its endpoint and keys,
+  // and removes it. Delete follows the same rule as `canRemoveProvider`.
+  function ProviderMenu(menuProps: { provider: ProviderItem }) {
+    const name = () => menuProps.provider.name
+
+    return (
+      <Menu placement="bottom-end" gutter={6}>
+        <Menu.Trigger
+          as={IconButton}
+          variant="ghost-muted"
+          size="large"
+          icon={<Icon name="outline-dots" />}
+          disabled={accountView().busy}
+          aria-label={language.t("settings.providers.menu", { provider: name() })}
+        />
+        <Menu.Portal>
+          <Menu.Content onEscapeKeyDown={(event) => event.stopPropagation()}>
+            <Menu.Item onSelect={() => renameProvider(menuProps.provider)}>
+              {language.t("settings.providers.menu.rename")}
+            </Menu.Item>
+            <Menu.Item onSelect={() => editProvider(menuProps.provider)}>
+              {language.t("settings.providers.menu.edit")}
+            </Menu.Item>
+            <Show when={canRemoveProvider(menuProps.provider)}>
+              <Menu.Item onSelect={() => deleteProvider(menuProps.provider)}>
+                {language.t("settings.providers.menu.delete")}
+              </Menu.Item>
+            </Show>
+          </Menu.Content>
+        </Menu.Portal>
+      </Menu>
+    )
+  }
+
   return (
     <>
       <div class="settings-tab-header">
@@ -515,38 +608,41 @@ export const SettingsProviders: Component<{
                         </Show>
                       }
                     >
-                      <Show
-                        when={canManageAccounts(item)}
-                        fallback={
-                          <Show
-                            when={canDisconnect(item)}
-                            fallback={
-                              <span class="settings-provider-env-hint">
-                                {language.t("settings.providers.connected.environmentDescription")}
-                              </span>
-                            }
-                          >
-                            <Button size="normal" variant="ghost-muted" onClick={() => disconnect(item, item.name)}>
-                              {language.t("common.disconnect")}
-                            </Button>
-                          </Show>
-                        }
-                      >
-                        <Show when={activeProviderAccount(integration(item))?.status}>
-                          {(status) => (
-                            <Button
-                              size="normal"
-                              variant="ghost-muted"
-                              class="text-[var(--v2-state-fg-warning)]"
-                              title={status().message}
-                              onClick={() => connect(item.id)}
+                      <div class="settings-provider-controls">
+                        <Show
+                          when={canManageAccounts(item)}
+                          fallback={
+                            <Show
+                              when={canDisconnect(item)}
+                              fallback={
+                                <span class="settings-provider-env-hint">
+                                  {language.t("settings.providers.connected.environmentDescription")}
+                                </span>
+                              }
                             >
-                              {language.t("dialog.provider.needsSignIn")}
-                            </Button>
-                          )}
+                              <Button size="normal" variant="ghost-muted" onClick={() => disconnect(item, item.name)}>
+                                {language.t("common.disconnect")}
+                              </Button>
+                            </Show>
+                          }
+                        >
+                          <Show when={activeProviderAccount(integration(item))?.status}>
+                            {(status) => (
+                              <Button
+                                size="normal"
+                                variant="ghost-muted"
+                                class="text-[var(--v2-state-fg-warning)]"
+                                title={status().message}
+                                onClick={() => connect(item.id)}
+                              >
+                                {language.t("dialog.provider.needsSignIn")}
+                              </Button>
+                            )}
+                          </Show>
+                          <AccountMenu provider={item} />
                         </Show>
-                        <AccountMenu provider={item} />
-                      </Show>
+                        <ProviderMenu provider={item} />
+                      </div>
                     </Show>
                   </div>
                 )}
@@ -582,6 +678,24 @@ export const SettingsProviders: Component<{
                 </div>
               )}
             </For>
+            <div class="settings-provider-row">
+              <div class="settings-provider-lead">
+                <ProviderModelIcon
+                  provider={{ id: "custom", name: language.t("settings.providers.addOwn") }}
+                  class="settings-provider-icon shrink-0"
+                />
+
+                <div class="settings-provider-copy">
+                  <div class="settings-provider-main">
+                    <span class="settings-provider-name">{language.t("settings.providers.addOwn")}</span>
+                  </div>
+                  <p class="settings-provider-description">{language.t("settings.providers.addOwn.description")}</p>
+                </div>
+              </div>
+              <Button size="normal" variant="neutral" icon="plus" onClick={addProvider}>
+                {language.t("settings.providers.create.add")}
+              </Button>
+            </div>
           </SettingsList>
 
           <button type="button" class="settings-providers-view-all" onClick={() => connect()}>

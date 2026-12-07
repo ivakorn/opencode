@@ -208,4 +208,35 @@ describe("Config.Patch", () => {
 
     expect(() => decode({ agents: { title: { model: "not-a-model-ref" } } })).toThrow()
   })
+
+  test("accepts provider edits, removals, and model additions", () => {
+    const decode = Schema.decodeUnknownSync(Config.Patch)
+    const encode = Schema.encodeSync(Config.Patch)
+
+    const patch = decode({
+      providers: {
+        custom: {
+          name: "My provider",
+          package: "@opencode/ai/providers/openai-compatible",
+          settings: { baseURL: "https://api.example.com/v1", apiKey: null },
+          models: { "my-model": {}, retired: null },
+        },
+        removed: null,
+      },
+    })
+    expect(patch.providers?.custom?.settings?.apiKey).toBeNull()
+    expect(patch.providers?.custom?.models).toEqual({ "my-model": {}, retired: null })
+    expect(patch.providers?.removed).toBeNull()
+    expect(encode(patch)).toEqual({
+      providers: {
+        custom: {
+          name: "My provider",
+          package: "@opencode/ai/providers/openai-compatible",
+          settings: { baseURL: "https://api.example.com/v1", apiKey: null },
+          models: { "my-model": {}, retired: null },
+        },
+        removed: null,
+      },
+    })
+  })
 })

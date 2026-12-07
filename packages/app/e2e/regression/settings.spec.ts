@@ -2378,6 +2378,136 @@ test("providers: the account options rename and remove the active account", asyn
   await expect.poll(() => removed).toEqual(["cred_work"])
 })
 
+test("providers: the add-your-own row creates an OpenAI-compatible provider", async ({ page }) => {
+  // The mocks record the writes without re-reading the catalog, so this covers the config patch, the stored key and
+  // the toast rather than the refreshed row.
+  const { settings } = await open(page, { integrations: [], credentials: [] })
+
+  await settings.getByRole("tab", { name: "Providers", exact: true }).click()
+  await settings.getByRole("button", { name: "Add provider", exact: true }).click()
+
+  const dialog = page.getByRole("dialog", { name: "Add OpenAI-compatible provider", exact: true })
+  await dialog.getByLabel("Provider name", { exact: true }).fill("Acme Labs")
+  await dialog.getByLabel("Base URL", { exact: true }).fill("https://api.acme.test/v1")
+  await dialog.getByLabel("Model IDs", { exact: true }).fill("acme-1, acme-2")
+  await dialog.getByLabel("API key", { exact: true }).fill("sk_acme")
+
+  const patched = page.waitForRequest(
+    (request) => request.method() === "PATCH" && new URL(request.url()).pathname === "/api/experimental/config",
+  )
+  const stored = page.waitForRequest(
+    (request) => request.method() === "POST" && new URL(request.url()).pathname === "/api/credential",
+  )
+
+  await dialog.getByRole("button", { name: "Add provider", exact: true }).click()
+
+  expect((await patched).postDataJSON()).toEqual({
+    providers: {
+      "acme-labs": {
+        name: "Acme Labs",
+        package: "@opencode/ai/providers/openai-compatible",
+        settings: { baseURL: "https://api.acme.test/v1" },
+        models: { "acme-1": {}, "acme-2": {} },
+      },
+    },
+  })
+  expect((await stored).postDataJSON()).toEqual({
+    integrationID: "acme-labs",
+    value: { type: "key", key: "sk_acme" },
+  })
+  await expect(page.getByText("Acme Labs added", { exact: true })).toBeVisible()
+})
+
+test("providers: the provider menu edits the endpoint and saves a key", async ({ page }) => {
+  // The config mock keeps the seeded catalog, so this covers the prefilled endpoint and the outgoing writes.
+  const { settings } = await open(page, {
+    provider: {
+      all: [
+        {
+          id: "acme-labs",
+          name: "Acme Labs",
+          settings: { baseURL: "https://old.acme.test/v1" },
+          models: { "acme-1": { id: "acme-1", name: "Acme One" } },
+        },
+      ],
+      connected: ["acme-labs"],
+      default: {},
+    },
+    integrations: [],
+    credentials: [],
+  })
+
+  await settings.getByRole("tab", { name: "Providers", exact: true }).click()
+  await settings.getByRole("button", { name: "Acme Labs options", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click()
+
+  const dialog = page.getByRole("dialog", { name: "Edit Acme Labs", exact: true })
+  const endpoint = dialog.getByLabel("Base URL", { exact: true })
+  await expect(endpoint).toHaveValue("https://old.acme.test/v1")
+  await expect(dialog.getByText("No API keys saved.", { exact: true })).toBeVisible()
+
+  await endpoint.fill("https://new.acme.test/v1")
+  await dialog.getByLabel("API key", { exact: true }).fill("sk_new")
+
+  const patched = page.waitForRequest(
+    (request) => request.method() === "PATCH" && new URL(request.url()).pathname === "/api/experimental/config",
+  )
+  const stored = page.waitForRequest(
+    (request) => request.method() === "POST" && new URL(request.url()).pathname === "/api/credential",
+  )
+
+  await dialog.getByRole("button", { name: "Save", exact: true }).click()
+
+  expect((await patched).postDataJSON()).toEqual({
+    providers: { "acme-labs": { settings: { baseURL: "https://new.acme.test/v1" } } },
+  })
+  expect((await stored).postDataJSON()).toEqual({
+    integrationID: "acme-labs",
+    value: { type: "key", key: "sk_new" },
+  })
+  await expect(page.getByText("Acme Labs updated", { exact: true })).toBeVisible()
+})
+
+test("providers: the provider menu renames and removes a configured provider", async ({ page }) => {
+  // The catalog mock keeps the seeded name after the rename, so the second menu click still uses "Acme Labs".
+  const { settings } = await open(page, {
+    provider: { all: [{ id: "acme-labs", name: "Acme Labs", models: {} }], connected: ["acme-labs"], default: {} },
+    integrations: [],
+    credentials: [],
+  })
+
+  await settings.getByRole("tab", { name: "Providers", exact: true }).click()
+
+  const renamed = page.waitForRequest((request) => {
+    if (request.method() !== "PATCH" || new URL(request.url()).pathname !== "/api/experimental/config") return false
+
+    return request.postDataJSON()?.providers?.["acme-labs"]?.name === "Acme Two"
+  })
+
+  await settings.getByRole("button", { name: "Acme Labs options", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Rename", exact: true }).click()
+  const rename = page.getByRole("dialog", { name: "Rename provider", exact: true })
+  const name = rename.getByLabel("Provider name", { exact: true })
+  await expect(name).toHaveValue("Acme Labs")
+  await name.fill("Acme Two")
+  await rename.getByRole("button", { name: "Save", exact: true }).click()
+  expect((await renamed).postDataJSON()).toEqual({ providers: { "acme-labs": { name: "Acme Two" } } })
+  await expect(page.getByText("Acme Two updated", { exact: true })).toBeVisible()
+
+  const removed = page.waitForRequest((request) => {
+    if (request.method() !== "PATCH" || new URL(request.url()).pathname !== "/api/experimental/config") return false
+
+    return request.postDataJSON()?.providers?.["acme-labs"] === null
+  })
+
+  await settings.getByRole("button", { name: "Acme Labs options", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click()
+  const confirm = page.getByRole("dialog", { name: "Remove Acme Labs?", exact: true })
+  await confirm.getByRole("button", { name: "Remove", exact: true }).click()
+  expect((await removed).postDataJSON()).toEqual({ providers: { "acme-labs": null } })
+  await expect(page.getByText("Acme Labs removed", { exact: true })).toBeVisible()
+})
+
 test("providers: a disconnect that finds no stored credentials keeps the provider connected", async ({ page }) => {
   // No integration lists OpenRouter, so the server's integration lookup reports no credentials to remove.
   const { settings } = await open(page, {
